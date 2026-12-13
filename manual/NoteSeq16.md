@@ -3,6 +3,7 @@
 
 * You can click and drag cells in the grid to toggle them on and off.
 * You can right+click the module to select the number of polyphonic channels.
+* Use the bottom scrollbar to move horizontally. With an extended grid height, use the right scrollbar or mouse wheel to move vertically; Shift+wheel scrolls horizontally. Trackpad scrolling supports both axes.
 
 #### Top
 
@@ -19,7 +20,7 @@
 *  **Clear Button:** clears the grid
 *  **Random Trig Input and Button:** clears the grid and generates random notes (based on the rnd mode)
 *  **Random Amount Knob:** determines how full the grid will be when generating random notes
-*  **Rotate:** rotates gride clockwise
+*  **Rotate:** rotates each 16x16 block clockwise, including stacked blocks in extended grids
 *  **Flip:** flips grid vertically
 *  **Shift:** shifts grid up 1 row
 *  **Octave Knob:** octave for the lowest note in the grid
@@ -34,6 +35,10 @@ output row up and they will work more like a midi sequencer. When 'Drum Mode' is
 #### Right Click Context Menu
 
   * **Polyphony Channels** allows you to select the number of polyphony channels out
+  * **Max length** selects 16, 32, 64, or 128 steps. Saved patches with a 256-step maximum remain supported.
+  * **Grid height** selects 16 (default), 32, 64, or 128 rows. Extra rows extend above the existing notes, preserving their pitches. Reducing height removes notes above the new range.
+    * Old patches load with 16 rows and retain their rotate, flip, and wrapping shift behavior.
+    * Flip mirrors the full selected height, and Shift wraps within it. Polyphonic output still selects at most the 16 lowest active notes; Drum Mode still uses the 16 lowest rows.
   * **Gate Mode**
     * **Trigger:** fires a trigger when step is on
     * **Retrigger:** retriggers a new gate when step is on

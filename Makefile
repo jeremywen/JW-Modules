@@ -41,3 +41,11 @@ endif
 FLAGS := $(filter-out -MMD,$(FLAGS))
 
 include $(RACK_DIR)/plugin.mk
+
+.PHONY: test-noteseq16
+test-noteseq16: build/tests/NoteSeq16
+	DYLD_LIBRARY_PATH="$(abspath $(RACK_DIR))" LD_LIBRARY_PATH="$(abspath $(RACK_DIR))" $<
+
+build/tests/NoteSeq16: tests/NoteSeq16.cpp src/NoteSeq16.cpp src/JWModules.hpp src/QuantizeUtils.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -UNDEBUG -o $@ $< -L$(RACK_DIR) -lRack

@@ -2,7 +2,8 @@
 #include <algorithm>
 #include "JWModules.hpp"
 
-#define ROWS 16
+#define ROWS 128
+#define DEFAULT_ROWS 16
 #define COLS 256
 #define CELLS (ROWS * COLS)
 #define POLY 16
@@ -88,10 +89,11 @@ struct NoteSeq16 : Module,QuantizeUtils {
 	bool hitEnd = false;
 	bool followPlayhead = false;
 	bool *cells = new bool[CELLS];
-	bool *newCells = new bool[CELLS];
+	bool *newCells = new bool[CELLS]{};
 	ColNotes *colNotesCache = new ColNotes[COLS];
 	ColNotes *colNotesCache2 = new ColNotes[COLS];
 	int maxLength = 16; // clamp sequence length to one of {16,32,64,128,256}; default 16 for backwards compatibility
+	int rows = DEFAULT_ROWS;
 	dsp::SchmittTrigger clockTrig, resetTrig, clearTrig;
 	dsp::SchmittTrigger rndTrig, shiftUpTrig, shiftDownTrig;
 	dsp::SchmittTrigger flipHorizTrig, flipVertTrig;
@@ -168,10 +170,11 @@ struct NoteSeq16 : Module,QuantizeUtils {
 		json_t *rootJ = json_object();
 		json_object_set_new(rootJ, "channels", json_integer(channels));
 		json_object_set_new(rootJ, "maxLength", json_integer(maxLength));
+		json_object_set_new(rootJ, "rows", json_integer(rows));
 		json_object_set_new(rootJ, "lengthKnob", json_real(params[LENGTH_KNOB_PARAM].getValue()));
 		
 		json_t *cellsJ = json_array();
-		for (int i = 0; i < CELLS; i++) {
+		for (int i = 0; i < rows * COLS; i++) {
 			json_t *cellJ = json_integer((int) cells[i]);
 			json_array_append_new(cellsJ, cellJ);
 		}
@@ -191,6 +194,10 @@ struct NoteSeq16 : Module,QuantizeUtils {
 	}
 
 	void dataFromJson(json_t *rootJ) override {
+		json_t *rowsJ = json_object_get(rootJ, "rows");
+		int savedRows = json_integer_value(rowsJ);
+		rows = (savedRows == 32 || savedRows == 64 || savedRows == 128) ? savedRows : DEFAULT_ROWS;
+
 		json_t *channelsJ = json_object_get(rootJ, "channels");
 		if (channelsJ){
 			channels = json_integer_value(channelsJ);
@@ -232,19 +239,19 @@ struct NoteSeq16 : Module,QuantizeUtils {
 				cells[i] = false;
 			}
 			size_t arrLen = json_array_size(cellsJ);
-			if (arrLen == (size_t)CELLS) {
-				// Current format (16 x 256), row-major by COLS stride
-				for (int i = 0; i < CELLS; i++) {
+			if (arrLen == (size_t)(rows * COLS)) {
+				// Current format, row-major by COLS stride.
+				for (int i = 0; i < rows * COLS; i++) {
 					json_t *cellJ = json_array_get(cellsJ, i);
 					if (cellJ)
 						cells[i] = !!json_integer_value(cellJ);
 				}
 			}
-			else if (arrLen % ROWS == 0) {
+			else if (arrLen % rows == 0) {
 				// Legacy formats with fewer columns, e.g. 16x16. Map row-major (stride = oldCols) into current grid.
-				int oldCols = (int)(arrLen / ROWS);
+				int oldCols = (int)(arrLen / rows);
 				oldCols = std::max(0, std::min(oldCols, COLS));
-				for (int y = 0; y < ROWS; y++) {
+				for (int y = 0; y < rows; y++) {
 					for (int x = 0; x < oldCols; x++) {
 						int iOld = y * oldCols + x;
 						json_t *cellJ = json_array_get(cellsJ, iOld);
@@ -309,7 +316,7 @@ struct NoteSeq16 : Module,QuantizeUtils {
 		int *polyYVals = getYValsFromBottomAtSeqPos(params[INCLUDE_INACTIVE_PARAM].getValue());
 		for(int i=0;i<channels;i++){ //param # starts from bottom
 			bool hasVal = polyYVals[i] > -1;
-			bool cellActive = hasVal && cells[iFromXY(seqPos, ROWS - polyYVals[i] - 1)];
+			bool cellActive = hasVal && cells[iFromXY(seqPos, rows - polyYVals[i] - 1)];
 			if(cellActive){ 
 				float volts = closestVoltageForRow(polyYVals[i]);
 				outputs[POLY_VOCT_OUTPUT].setVoltage(volts, i);
@@ -336,15 +343,12 @@ struct NoteSeq16 : Module,QuantizeUtils {
 		cache[seqPos].finalHigh = finalHigh;
 		cache[seqPos].finalLow = finalLow;
 		cache[seqPos].includeInactive = includeInactive;
-		// vals has ROWS slots; clear only that many to avoid overflow
-		for(int i=0;i<ROWS;i++){ cache[seqPos].vals[i] = -1; }
+		for(int i=0;i<POLY;i++){ cache[seqPos].vals[i] = -1; }
 
 		int valIdx = 0;
-		for(int i=CELLS-1;i>=0;i--){
-			int x = xFromI(i);
-			if(x == seqPos && (cells[i] || includeInactive)){
-				int y = yFromI(i);
-				int yFromBottom = ROWS - 1 - y;
+		for(int y=rows-1; y>=0 && valIdx<POLY; y--){
+			if(cells[iFromXY(seqPos, y)] || includeInactive){
+				int yFromBottom = rows - 1 - y;
 				if(yFromBottom <= finalHigh-1 && yFromBottom >= finalLow-1){
 					cache[seqPos].vals[valIdx++] = yFromBottom;
 				}
@@ -354,7 +358,7 @@ struct NoteSeq16 : Module,QuantizeUtils {
 	}
 
 	int findYValIdx(int arr[], int valToFind){
-		for(int i=0; i < ROWS; i++){
+		for(int i=0; i < POLY; i++){
 			if(arr[i] == valToFind){
 				return i;
 			}
@@ -370,7 +374,7 @@ struct NoteSeq16 : Module,QuantizeUtils {
 	}
 
 	int getFinalHighestNote1to16(){
-		return 16;
+		return rows;
 	}
 
 	int getFinalLowestNote1to16(){
@@ -483,64 +487,60 @@ struct NoteSeq16 : Module,QuantizeUtils {
 		gridChanged();
 	}
 
+	void setRows(int value) {
+		if (value != 16 && value != 32 && value != 64 && value != 128) {
+			WARN("NoteSeq16: unsupported grid height %d", value);
+			return;
+		}
+		if (value == rows) return;
+		std::fill(newCells, newCells + CELLS, false);
+		// Anchor notes to the bottom so changing height preserves their pitches.
+		for (int y = 0; y < std::min(rows, value); y++) {
+			for (int x = 0; x < COLS; x++) {
+				newCells[iFromXY(x, value - 1 - y)] = cells[iFromXY(x, rows - 1 - y)];
+			}
+		}
+		rows = value;
+		swapCells();
+	}
+
 	void repeatFirst16StepsAcross() {
 		for (int x = 16; x < COLS; x++) {
 			int srcX = x % 16;
-			for (int y = 0; y < ROWS; y++) {
+			for (int y = 0; y < rows; y++) {
 				cells[iFromXY(x, y)] = cells[iFromXY(srcX, y)];
 			}
 		}
 		gridChanged();
 	}
 
-	// rotate removed: behavior assumes square grid; not supported for rectangular grid
-
-	// Rotate each 16x16 square across the entire grid (ignore length/start).
+	// Rotate each 16x16 square across the active grid (ignore length/start).
 	// Direction is clockwise (DIR_RIGHT) or counter-clockwise (DIR_LEFT).
 	void rotateSquaresAcross(RotateDirection dir){
-		// Copy current state to newCells as baseline
-		for(int i=0;i<CELLS;i++){
-			newCells[i] = cells[i];
-		}
-		// Iterate over all 16-column blocks across the grid
-		for(int blockStart = 0; blockStart + 15 < COLS; blockStart += 16){
-			// Clear destination block region before writing rotation
-			for(int y=0; y<ROWS; y++){
-				for(int x=0; x<16; x++){
-					newCells[iFromXY(blockStart + x, y)] = false;
-				}
-			}
-			// Apply rotation mapping within 16x16 block
-			for(int y=0; y<ROWS; y++){
-				for(int x=0; x<16; x++){
-					bool on = cells[iFromXY(blockStart + x, y)];
-					int newX = blockStart + x;
-					int newY = y;
-					if(dir == DIR_RIGHT){
-						newX = blockStart + (15 - y);
-						newY = x;
+		for(int blockY = 0; blockY < rows; blockY += 16){
+			for(int blockStart = 0; blockStart < COLS; blockStart += 16){
+				for(int y=0; y<16; y++){
+					for(int x=0; x<16; x++){
+						int newX = dir == DIR_RIGHT ? 15 - y : y;
+						int newY = dir == DIR_RIGHT ? x : 15 - x;
+						newCells[iFromXY(blockStart + newX, blockY + newY)] =
+							cells[iFromXY(blockStart + x, blockY + y)];
 					}
-					else { // DIR_LEFT
-						newX = blockStart + y;
-						newY = 15 - x;
-					}
-					newCells[iFromXY(newX, newY)] = on;
 				}
 			}
 		}
-		// Commit changes
 		swapCells();
 	}
 
 	void flipCells(FlipDirection dir){
 		for(int x=0; x < COLS; x++){
-			for(int y=0; y < ROWS; y++){
+			for(int y=0; y < rows; y++){
 				switch(dir){
 					case DIR_HORIZ:
 						newCells[iFromXY(x, y)] = cells[iFromXY(COLS - 1 - x, y)];
 						break;
 					case DIR_VERT:
-						newCells[iFromXY(x, y)] = cells[iFromXY(x, ROWS - 1 - y)];
+						newCells[iFromXY(x, y)] = cells[iFromXY(x, rows - 1 - y)];
 						break;
 				}
 
@@ -552,19 +552,19 @@ struct NoteSeq16 : Module,QuantizeUtils {
 	void shiftCells(ShiftDirection dir){
 		int amount = 1;
 		for(int x=0; x < COLS; x++){
-			for(int y=0; y < ROWS; y++){
+			for(int y=0; y < rows; y++){
 				int newY = 0;
 				switch(dir){
 					case DIR_UP:
 						//if at top, start from bottom up
-						newY = (y + amount) % ROWS;
-						if(newY < 0) newY = ROWS + newY;
+						newY = (y + amount) % rows;
+						if(newY < 0) newY = rows + newY;
 						newCells[iFromXY(x, y)] = cells[iFromXY(x, newY)];
 						break;
 					case DIR_DOWN:
 						//if at bottom, start from top down
-						newY = (y - amount) % ROWS;
-						if(newY < 0) newY = ROWS + newY;
+						newY = (y - amount) % rows;
+						if(newY < 0) newY = rows + newY;
 						newCells[iFromXY(x, y)] = cells[iFromXY(x, newY)];
 						break;
 				}
@@ -588,13 +588,13 @@ struct NoteSeq16 : Module,QuantizeUtils {
 		switch(0){
 		// switch(int(params[RND_MODE_KNOB_PARAM].getValue())){
 			case RND_BASIC:{
-				for(int i=0;i<CELLS;i++){
+				for(int i=0;i<rows * COLS;i++){
 					setCellOn(xFromI(i), yFromI(i), random::uniform() < rndAmt);
 				}
 				break;
 			}
 			case RND_EUCLID:{
-				for(int y=0; y < ROWS; y++){
+				for(int y=0; y < rows; y++){
 					if(random::uniform() < rndAmt){
 						int div = int(random::uniform() * COLS * 0.5) + 1;
 						for(int x=0; x < COLS; x++){
@@ -609,7 +609,7 @@ struct NoteSeq16 : Module,QuantizeUtils {
 				for(int i=0;i<sinCount;i++){
 					float angle = 0;
 					float angleInc = random::uniform();
-					float offset = ROWS * 0.5;
+					float offset = rows * 0.5;
 					for(int x=0;x<COLS;x+=1){
 						int y = int(offset + (sinf(angle)*(offset)));
 						setCellOn(x, y, true);
@@ -623,7 +623,7 @@ struct NoteSeq16 : Module,QuantizeUtils {
 				int size = 3;
 				for(int i=0;i<gliderCount;i++){
 					int x = size + int(random::uniform() * (COLS-size*2));
-					int y = size + int(random::uniform() * (ROWS-size*2));
+					int y = size + int(random::uniform() * (rows-size*2));
 					if(random::uniform() < 0.5){
 						//down
 						if(random::uniform() < 0.5){
@@ -671,7 +671,7 @@ struct NoteSeq16 : Module,QuantizeUtils {
 
 	void setCellOn(int cellX, int cellY, bool on){
 		if(cellX >= 0 && cellX < COLS && 
-		   cellY >=0 && cellY < ROWS){
+		   cellY >=0 && cellY < rows){
 			cells[iFromXY(cellX, cellY)] = on;
 			colNotesCache[cellX].valid = false;
 			colNotesCache2[cellX].valid = false;
@@ -683,7 +683,8 @@ struct NoteSeq16 : Module,QuantizeUtils {
 	}
 
 	bool isCellOn(int cellX, int cellY){
-		return cells[iFromXY(cellX, cellY)];
+		return cellX >= 0 && cellX < COLS && cellY >= 0 && cellY < rows
+			&& cells[iFromXY(cellX, cellY)];
 	}
 
 	int iFromXY(int cellX, int cellY){
@@ -704,33 +705,77 @@ struct NoteSeq16Display : LightWidget {
 	bool currentlyTurningOn = false;
 	Vec dragPos;
 	float scrollX = 0.0f;
+	float scrollY = 0.0f;
+	int displayedRows = DEFAULT_ROWS;
 	bool hovered = false;
 	bool scrollDragging = false;
+	bool verticalScrollDragging = false;
+	bool cellDragging = false;
 	float dragThumbOffset = 0.0f;
 	NoteSeq16Display(){}
 
+	int getRows() {
+		return module ? module->rows : DEFAULT_ROWS;
+	}
+
+	Vec gridSize() {
+		return Vec(box.size.x - (getRows() > DEFAULT_ROWS ? 6.0f : 0.0f), DEFAULT_ROWS * HW);
+	}
+
+	Vec maxScroll() {
+		Vec size = gridSize();
+		return Vec(std::max(0.0f, float(COLS * HW) - size.x),
+			std::max(0.0f, float(getRows() * HW) - size.y));
+	}
+
+	Vec thumbSize() {
+		Vec size = gridSize();
+		return Vec(std::max(20.0f, size.x * size.x / float(COLS * HW)),
+			std::max(20.0f, size.y * size.y / float(getRows() * HW)));
+	}
+
+	void step() override {
+		int rows = getRows();
+		if (rows != displayedRows) {
+			scrollY += (rows - displayedRows) * HW;
+			displayedRows = rows;
+		}
+		Vec max = maxScroll();
+		scrollX = clampfjw(scrollX, 0.0f, max.x);
+		scrollY = clampfjw(scrollY, 0.0f, max.y);
+		LightWidget::step();
+	}
+
+	void paintCell(Vec pos) {
+		Vec size = gridSize();
+		if (module && pos.x >= 0 && pos.x < size.x && pos.y >= 0 && pos.y < size.y)
+			module->setCellOnByDisplayPos(pos.x + scrollX, pos.y + scrollY, currentlyTurningOn);
+	}
+
 	void onButton(const event::Button &e) override {
+		if (!module) return;
 		if (e.action == GLFW_PRESS && e.button == GLFW_MOUSE_BUTTON_LEFT) {
 			e.consume(this);
 			dragPos = e.pos;
-			// Check if clicking on scrollbar area
-			float trackH = 6.0f;
-			float sbTop = box.size.y - trackH;
-			if (e.pos.y >= sbTop) {
-				// Start dragging scrollbar
-				float contentW = COLS * HW;
-				float viewportW = box.size.x;
-				float ratio = viewportW / std::max(viewportW, contentW);
-				float thumbW = std::max(20.0f, box.size.x * ratio);
-				float maxScroll = std::max(0.0f, contentW - viewportW);
-				float t = (maxScroll <= 0.0f) ? 0.0f : (scrollX / maxScroll);
-				float thumbX = (box.size.x - thumbW) * clampfjw(t, 0.0f, 1.0f);
+			Vec size = gridSize();
+			Vec thumb = thumbSize();
+			Vec max = maxScroll();
+			if (e.pos.y >= box.size.y - 6.0f && e.pos.x < size.x) {
 				scrollDragging = true;
-				dragThumbOffset = e.pos.x - thumbX;
-			} else {
-				float gx = e.pos.x + scrollX;
-				currentlyTurningOn = !module->isCellOnByDisplayPos(gx, e.pos.y);
-				module->setCellOnByDisplayPos(gx, e.pos.y, currentlyTurningOn);
+				float thumbX = (size.x - thumb.x) * scrollX / max.x;
+				dragThumbOffset = (e.pos.x >= thumbX && e.pos.x <= thumbX + thumb.x)
+					? e.pos.x - thumbX : thumb.x * 0.5f;
+				updateScrollDrag();
+			} else if (getRows() > DEFAULT_ROWS && e.pos.x >= size.x && e.pos.y < size.y) {
+				verticalScrollDragging = true;
+				float thumbY = (size.y - thumb.y) * scrollY / max.y;
+				dragThumbOffset = (e.pos.y >= thumbY && e.pos.y <= thumbY + thumb.y)
+					? e.pos.y - thumbY : thumb.y * 0.5f;
+				updateScrollDrag();
+			} else if (e.pos.x < size.x && e.pos.y < size.y) {
+				cellDragging = true;
+				currentlyTurningOn = !module->isCellOnByDisplayPos(e.pos.x + scrollX, e.pos.y + scrollY);
+				paintCell(e.pos);
 			}
 		}
 	}
@@ -738,25 +783,32 @@ struct NoteSeq16Display : LightWidget {
 	void onDragStart(const event::DragStart &e) override {
 	}
 
+	void updateScrollDrag() {
+		Vec size = gridSize();
+		Vec thumb = thumbSize();
+		Vec max = maxScroll();
+		if (scrollDragging) {
+			float track = size.x - thumb.x;
+			scrollX = track > 0.0f ? max.x * clampfjw((dragPos.x - dragThumbOffset) / track, 0.0f, 1.0f) : 0.0f;
+		} else if (verticalScrollDragging) {
+			float track = size.y - thumb.y;
+			scrollY = track > 0.0f ? max.y * clampfjw((dragPos.y - dragThumbOffset) / track, 0.0f, 1.0f) : 0.0f;
+		}
+	}
+
 	void onDragMove(const event::DragMove &e) override {
 		dragPos = dragPos.plus(e.mouseDelta.div(getAbsoluteZoom()));
-		if (scrollDragging) {
-			float contentW = COLS * HW;
-			float viewportW = box.size.x;
-			float ratio = viewportW / std::max(viewportW, contentW);
-			float thumbW = std::max(20.0f, box.size.x * ratio);
-			float clampedX = clampfjw(dragPos.x - dragThumbOffset, 0.0f, box.size.x - thumbW);
-			float t = (box.size.x - thumbW) <= 0.0f ? 0.0f : (clampedX / (box.size.x - thumbW));
-			float maxScroll = std::max(0.0f, contentW - viewportW);
-			scrollX = maxScroll * t;
-		} else {
-			float gx = dragPos.x + scrollX;
-			module->setCellOnByDisplayPos(gx, dragPos.y, currentlyTurningOn);
+		if (scrollDragging || verticalScrollDragging) {
+			updateScrollDrag();
+		} else if (cellDragging) {
+			paintCell(dragPos);
 		}
 	}
 
 	void onDragEnd(const event::DragEnd &e) override {
 		scrollDragging = false;
+		verticalScrollDragging = false;
+		cellDragging = false;
 		LightWidget::onDragEnd(e);
 	}
 
@@ -771,12 +823,15 @@ struct NoteSeq16Display : LightWidget {
 	}
 
 	void onHoverScroll(const event::HoverScroll &e) override {
-		// Horizontal scroll with Shift or natural trackpad; always support horizontal via x
-		float dx = (e.scrollDelta.x != 0.0f) ? e.scrollDelta.x : (e.scrollDelta.y * -1.0f);
-		float contentW = COLS * HW;
-		float viewportW = box.size.x;
-		float maxX = std::max(0.0f, contentW - viewportW);
-		scrollX = clampfjw(scrollX + dx * 10.0f, 0.0f, maxX);
+		Vec max = maxScroll();
+		bool shift = APP->window && (APP->window->getMods() & GLFW_MOD_SHIFT);
+		if (getRows() == DEFAULT_ROWS || shift) {
+			float dx = e.scrollDelta.x != 0.0f ? e.scrollDelta.x : -e.scrollDelta.y;
+			scrollX = clampfjw(scrollX + dx * 10.0f, 0.0f, max.x);
+		} else {
+			scrollX = clampfjw(scrollX + e.scrollDelta.x * 10.0f, 0.0f, max.x);
+			scrollY = clampfjw(scrollY - e.scrollDelta.y * 10.0f, 0.0f, max.y);
+		}
 		e.consume(this);
 	}
 
@@ -792,13 +847,16 @@ struct NoteSeq16Display : LightWidget {
 		nvgFill(args.vg);
 
 		if(layer == 1){
+			int rows = getRows();
+			Vec size = gridSize();
+			nvgScissor(args.vg, 0, 0, size.x, size.y);
 			//highlight white keys
 			int rootNote = module == NULL ? 0 : module->params[NoteSeq16::NOTE_KNOB_PARAM].getValue();
-			for(int i=0;i<ROWS;i++){
-				if(!isBlackKey(ROWS-1-i+rootNote)){
+			for(int i=0;i<rows;i++){
+				if(!isBlackKey((rows-1-i+rootNote) % 12)){
 					nvgFillColor(args.vg, nvgRGB(40, 40, 40));
 					nvgBeginPath(args.vg);
-					nvgRect(args.vg, 0, i*HW, box.size.x, HW);
+					nvgRect(args.vg, 0, i*HW - scrollY, size.x, HW);
 					nvgFill(args.vg);
 				}
 			}
@@ -806,7 +864,7 @@ struct NoteSeq16Display : LightWidget {
 			// auto-follow playhead: smoothly center within viewport to avoid jumping
 			if (module && module->followPlayhead) {
 				float posX = (module->resetMode ? module->getSeqStart() : module->seqPos) * HW;
-				float viewportW = box.size.x;
+				float viewportW = size.x;
 				float contentW = COLS * HW;
 				float maxScroll = std::max(0.0f, contentW - viewportW);
 				float target = posX - viewportW * 0.5f;
@@ -821,9 +879,9 @@ struct NoteSeq16Display : LightWidget {
 
 			// translate and draw the scrolling grid content
 			nvgSave(args.vg);
-			nvgTranslate(args.vg, -scrollX, 0);
+			nvgTranslate(args.vg, -scrollX, -scrollY);
 
-			float gridH = ROWS * HW;
+			float gridH = rows * HW;
 			//grid
 			nvgStrokeColor(args.vg, nvgRGB(60, 70, 73));
 			for(int i=0;i<COLS+1;i++){
@@ -833,7 +891,7 @@ struct NoteSeq16Display : LightWidget {
 				nvgLineTo(args.vg, i * HW, gridH);
 				nvgStroke(args.vg);
 			}
-			for(int i=0;i<ROWS+1;i++){
+			for(int i=0;i<rows+1;i++){
 				// nvgStrokeWidth(args.vg, (i % 4 == 0) ? 2 : 1);
 				nvgStrokeWidth(args.vg, 1);
 				nvgBeginPath(args.vg);
@@ -848,74 +906,82 @@ struct NoteSeq16Display : LightWidget {
 			for (int i = 0; i <= COLS; i += 16) {
 				nvgBeginPath(args.vg);
 				nvgMoveTo(args.vg, i * HW, 0);
-				nvgLineTo(args.vg, i * HW, box.size.y);
+				nvgLineTo(args.vg, i * HW, gridH);
 				nvgStroke(args.vg);
 			}
 
-			if(module == NULL) return;
-
-			//cells
-			nvgFillColor(args.vg, nvgRGB(255, 151, 9));//orange
-			for(int i=0;i<CELLS;i++){
-				if(module->cells[i]){
-					int x = module->xFromI(i);
-					int y = module->yFromI(i);
-					nvgBeginPath(args.vg);
-					nvgRect(args.vg, x * HW, y * HW, HW, HW);
-					nvgFill(args.vg);
+			if(module){
+				//cells
+				nvgFillColor(args.vg, nvgRGB(255, 151, 9));//orange
+				for(int i=0;i<rows * COLS;i++){
+					if(module->cells[i]){
+						int x = module->xFromI(i);
+						int y = module->yFromI(i);
+						nvgBeginPath(args.vg);
+						nvgRect(args.vg, x * HW, y * HW, HW, HW);
+						nvgFill(args.vg);
+					}
 				}
+
+				nvgStrokeWidth(args.vg, 2);
+
+				//seq start line
+				float startX = module->getSeqStart() * HW;
+				nvgStrokeColor(args.vg, nvgRGB(25, 150, 252));//blue
+				nvgBeginPath(args.vg);
+				nvgMoveTo(args.vg, startX, 0);
+				nvgLineTo(args.vg, startX, gridH);
+				nvgStroke(args.vg);
+
+				//seq length line
+				float endX = (module->getSeqEnd() + 1) * HW;
+				nvgStrokeColor(args.vg, nvgRGB(255, 243, 9));//yellow
+				nvgBeginPath(args.vg);
+				nvgMoveTo(args.vg, endX, 0);
+				nvgLineTo(args.vg, endX, gridH);
+				nvgStroke(args.vg);
+
+				//seq pos
+				int pos = module->resetMode ? module->getSeqStart() : module->seqPos;
+				nvgStrokeColor(args.vg, nvgRGB(255, 255, 255));
+				nvgBeginPath(args.vg);
+				nvgRect(args.vg, pos * HW, 0, HW, gridH);
+				nvgStroke(args.vg);
 			}
-
-			nvgStrokeWidth(args.vg, 2);
-
-			//seq start line
-			float startX = module->getSeqStart() * HW;
-			nvgStrokeColor(args.vg, nvgRGB(25, 150, 252));//blue
-			nvgBeginPath(args.vg);
-			nvgMoveTo(args.vg, startX, 0);
-			nvgLineTo(args.vg, startX, gridH);
-			nvgStroke(args.vg);
-
-			//seq length line
-			float endX = (module->getSeqEnd() + 1) * HW;
-			nvgStrokeColor(args.vg, nvgRGB(255, 243, 9));//yellow
-			nvgBeginPath(args.vg);
-			nvgMoveTo(args.vg, endX, 0);
-			nvgLineTo(args.vg, endX, gridH);
-			nvgStroke(args.vg);
-
-			//seq pos
-			int pos = module->resetMode ? module->getSeqStart() : module->seqPos;
-			nvgStrokeColor(args.vg, nvgRGB(255, 255, 255));
-			nvgBeginPath(args.vg);
-			nvgRect(args.vg, pos * HW, 0, HW, gridH);
-			nvgStroke(args.vg);
 
 			// restore transform so overlay scrollbar stays fixed
 			nvgRestore(args.vg);
+			nvgScissor(args.vg, 0, 0, box.size.x, box.size.y);
 
 			// Draw overlay scrollbar at bottom
 			float trackH = 6.0f;
 			float sbTop = box.size.y - trackH;
 			nvgBeginPath(args.vg);
-			nvgRect(args.vg, scrollX > 0.0f || hovered ? 0 : 0, sbTop, box.size.x, trackH);
+			nvgRect(args.vg, 0, sbTop, size.x, trackH);
 			NVGcolor trackColor = hovered ? nvgRGB(35, 35, 35) : nvgRGB(25, 25, 25);
 			nvgFillColor(args.vg, trackColor);
 			nvgFill(args.vg);
 
-			float contentW = COLS * HW;
-			float viewportW = box.size.x;
-			float ratio = viewportW / std::max(viewportW, contentW);
-			float thumbW = std::max(20.0f, box.size.x * ratio);
-			float maxScroll = std::max(0.0f, contentW - viewportW);
-			float t = (maxScroll <= 0.0f) ? 0.0f : (scrollX / maxScroll);
-			float thumbX = (box.size.x - thumbW) * clampfjw(t, 0.0f, 1.0f);
+			Vec thumb = thumbSize();
+			Vec max = maxScroll();
+			float thumbX = (size.x - thumb.x) * scrollX / max.x;
 
 			nvgBeginPath(args.vg);
-			nvgRect(args.vg, thumbX, sbTop, thumbW, trackH);
+			nvgRect(args.vg, thumbX, sbTop, thumb.x, trackH);
 			NVGcolor thumbColor = nvgRGB(255, 255, 255);
 			nvgFillColor(args.vg, thumbColor);
 			nvgFill(args.vg);
+			if (rows > DEFAULT_ROWS) {
+				nvgBeginPath(args.vg);
+				nvgRect(args.vg, size.x, 0, 6.0f, size.y);
+				nvgFillColor(args.vg, trackColor);
+				nvgFill(args.vg);
+				float thumbY = (size.y - thumb.y) * scrollY / max.y;
+				nvgBeginPath(args.vg);
+				nvgRect(args.vg, size.x, thumbY, 6.0f, thumb.y);
+				nvgFillColor(args.vg, thumbColor);
+				nvgFill(args.vg);
+			}
 		}
 		Widget::drawLayer(args, layer);
 		nvgResetScissor(args.vg);
@@ -1090,7 +1156,7 @@ NoteSeq16Widget::NoteSeq16Widget(NoteSeq16 *module) {
 	addParam(createParam<JwTinyKnob>(Vec(65, 291), module, NoteSeq16::RND_AMT_KNOB_PARAM));
 	addInput(createInput<TinyPJ301MPort>(Vec(25, 310), module, NoteSeq16::SEED_INPUT));
 
-	float bottomInpY = 342;
+	float bottomInpY = 338;
 	addInput(createInput<TinyPJ301MPort>(Vec(37, bottomInpY), module, NoteSeq16::ROTATE_INPUT));
 	addInput(createInput<TinyPJ301MPort>(Vec(68, bottomInpY), module, NoteSeq16::FLIP_INPUT));
 	addInput(createInput<TinyPJ301MPort>(Vec(96, bottomInpY), module, NoteSeq16::SHIFT_INPUT));
@@ -1177,8 +1243,8 @@ void NoteSeq16Widget::appendContextMenu(Menu *menu) {
 		NoteSeq16 *module;
 		Menu *createChildMenu() override {
 			Menu *menu = new Menu;
-			int options[5] = {16, 32, 64, 128, 256};
-			for (int i = 0; i < 5; i++) {
+			int options[4] = {16, 32, 64, 128};
+			for (int i = 0; i < 4; i++) {
 				NS16MaxLenValueItem *item = new NS16MaxLenValueItem;
 				item->module = module;
 				item->value = options[i];
@@ -1193,6 +1259,15 @@ void NoteSeq16Widget::appendContextMenu(Menu *menu) {
 	maxLenItem->text = "Max length";
 	maxLenItem->rightText = string::f("%d %s", noteSeq16->maxLength, RIGHT_ARROW);
 	menu->addChild(maxLenItem);
+
+	menu->addChild(createSubmenuItem("Grid height", string::f("%d", noteSeq16->rows),
+		[noteSeq16](Menu *heightMenu) {
+			for (int rows : {16, 32, 64, 128}) {
+				heightMenu->addChild(createCheckMenuItem(string::f("%d rows", rows), "",
+					[noteSeq16, rows]() { return noteSeq16->rows == rows; },
+					[noteSeq16, rows]() { noteSeq16->setRows(rows); }));
+			}
+		}));
 
 	struct NS16Repeat16StepsItem : MenuItem {
 		NoteSeq16 *module;

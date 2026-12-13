@@ -1,5 +1,9 @@
 # Change Log
 
+## v2.0.47
+
+  * NoteSeq16: added vertical scroll and range option in right click menu
+
 ## v2.0.46
 
   * ABCDSeq: when you copy and paste a row, it now copies length and gate state
