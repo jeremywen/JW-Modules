@@ -94,6 +94,8 @@ struct NoteSeq16 : Module,QuantizeUtils {
 	ColNotes *colNotesCache2 = new ColNotes[COLS];
 	int maxLength = 16; // clamp sequence length to one of {16,32,64,128,256}; default 16 for backwards compatibility
 	int rows = DEFAULT_ROWS;
+	int randomMinRow = 1;
+	int randomMaxRow = DEFAULT_ROWS;
 	dsp::SchmittTrigger clockTrig, resetTrig, clearTrig;
 	dsp::SchmittTrigger rndTrig, shiftUpTrig, shiftDownTrig;
 	dsp::SchmittTrigger flipHorizTrig, flipVertTrig;
@@ -171,6 +173,8 @@ struct NoteSeq16 : Module,QuantizeUtils {
 		json_object_set_new(rootJ, "channels", json_integer(channels));
 		json_object_set_new(rootJ, "maxLength", json_integer(maxLength));
 		json_object_set_new(rootJ, "rows", json_integer(rows));
+		json_object_set_new(rootJ, "randomMinRow", json_integer(randomMinRow));
+		json_object_set_new(rootJ, "randomMaxRow", json_integer(randomMaxRow));
 		json_object_set_new(rootJ, "lengthKnob", json_real(params[LENGTH_KNOB_PARAM].getValue()));
 		
 		json_t *cellsJ = json_array();
@@ -197,6 +201,10 @@ struct NoteSeq16 : Module,QuantizeUtils {
 		json_t *rowsJ = json_object_get(rootJ, "rows");
 		int savedRows = json_integer_value(rowsJ);
 		rows = (savedRows == 32 || savedRows == 64 || savedRows == 128) ? savedRows : DEFAULT_ROWS;
+		json_t *randomMinRowJ = json_object_get(rootJ, "randomMinRow");
+		json_t *randomMaxRowJ = json_object_get(rootJ, "randomMaxRow");
+		randomMinRow = randomMinRowJ ? clampijw(json_integer_value(randomMinRowJ), 1, rows) : 1;
+		randomMaxRow = randomMaxRowJ ? clampijw(json_integer_value(randomMaxRowJ), randomMinRow, rows) : rows;
 
 		json_t *channelsJ = json_object_get(rootJ, "channels");
 		if (channelsJ){
@@ -500,6 +508,8 @@ struct NoteSeq16 : Module,QuantizeUtils {
 				newCells[iFromXY(x, value - 1 - y)] = cells[iFromXY(x, rows - 1 - y)];
 			}
 		}
+		randomMaxRow = randomMaxRow == rows ? value : std::min(randomMaxRow, value);
+		randomMinRow = std::min(randomMinRow, randomMaxRow);
 		rows = value;
 		swapCells();
 	}
@@ -662,6 +672,12 @@ struct NoteSeq16 : Module,QuantizeUtils {
 				}
 				break;
 			}
+		}
+		// Keep the random stream unchanged for seeded patches, then restrict the generated grid.
+		for (int y = 0; y < rows; y++) {
+			int rowFromBottom = rows - y;
+			if (rowFromBottom < randomMinRow || rowFromBottom > randomMaxRow)
+				std::fill(cells + y * COLS, cells + (y + 1) * COLS, false);
 		}
 	}
   
@@ -1205,6 +1221,36 @@ struct NoteSeq16GateModeItem : MenuItem {
 	}
 };
 
+struct NS16RandomRowQuantity : Quantity {
+	NoteSeq16 *module;
+	bool minimum;
+
+	NS16RandomRowQuantity(NoteSeq16 *module, bool minimum) : module(module), minimum(minimum) {}
+
+	void setValue(float value) override {
+		int row = (int)std::round(clampfjw(value, getMinValue(), getMaxValue()));
+		if (minimum)
+			module->randomMinRow = row;
+		else
+			module->randomMaxRow = row;
+	}
+	float getValue() override { return minimum ? module->randomMinRow : module->randomMaxRow; }
+	float getMinValue() override { return minimum ? 1 : module->randomMinRow; }
+	float getMaxValue() override { return minimum ? module->randomMaxRow : module->rows; }
+	float getDefaultValue() override { return minimum ? 1 : module->rows; }
+	int getDisplayPrecision() override { return 0; }
+	std::string getDisplayValueString() override { return string::f("%d", (int)getValue()); }
+	std::string getLabel() override { return minimum ? "Random minimum row" : "Random maximum row"; }
+};
+
+struct NS16RandomRowSlider : ui::Slider {
+	NS16RandomRowSlider(NoteSeq16 *module, bool minimum) {
+		quantity = new NS16RandomRowQuantity(module, minimum);
+		box.size.x = 200.f;
+	}
+	~NS16RandomRowSlider() { delete quantity; }
+};
+
 void NoteSeq16Widget::appendContextMenu(Menu *menu) {
 	NoteSeq16 *noteSeq16 = dynamic_cast<NoteSeq16*>(module);
 	menu->addChild(new MenuSeparator());
@@ -1268,6 +1314,10 @@ void NoteSeq16Widget::appendContextMenu(Menu *menu) {
 					[noteSeq16, rows]() { noteSeq16->setRows(rows); }));
 			}
 		}));
+
+	menu->addChild(createMenuLabel("Randomization rows (1 = bottom)"));
+	menu->addChild(new NS16RandomRowSlider(noteSeq16, true));
+	menu->addChild(new NS16RandomRowSlider(noteSeq16, false));
 
 	struct NS16Repeat16StepsItem : MenuItem {
 		NoteSeq16 *module;

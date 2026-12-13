@@ -192,6 +192,95 @@ static void testScrolling(int rows) {
 	assert(!module.isCellOn(-1, 0) && !module.isCellOn(256, 0));
 }
 
+static void testRandomizationRows() {
+	for (int rows : {16, 32, 64, 128}) {
+		NoteSeq16 module;
+		module.setRows(rows);
+		NS16RandomRowQuantity minimum(&module, true);
+		NS16RandomRowQuantity maximum(&module, false);
+		assert(minimum.getValue() == 1 && maximum.getValue() == rows);
+		module.params[NoteSeq16::RND_AMT_KNOB_PARAM].setValue(1.f);
+		minimum.setValue(3.4f);
+		maximum.setValue(5.4f);
+		assert(module.randomMinRow == 3 && module.randomMaxRow == 5);
+		module.setCellOn(0, 0, true);
+		module.setCellOn(0, rows - 1, true);
+		module.onRandomize();
+		for (int y = 0; y < rows; y++)
+			for (int x = 0; x < COLS; x++)
+				assert(module.isCellOn(x, y) == (rows - y >= 3 && rows - y <= 5));
+
+		minimum.setValue(1000.f);
+		assert(module.randomMinRow == 5);
+		maximum.setValue(-10.f);
+		assert(module.randomMaxRow == 5);
+		module.randomizeCells();
+		for (int y = 0; y < rows; y++)
+			for (int x = 0; x < COLS; x++)
+				assert(module.isCellOn(x, y) == (rows - y == 5));
+
+		json_t *data = module.dataToJson();
+		NoteSeq16 restored;
+		restored.dataFromJson(data);
+		assert(restored.randomMinRow == 5 && restored.randomMaxRow == 5);
+		json_object_del(data, "randomMinRow");
+		json_object_del(data, "randomMaxRow");
+		restored.dataFromJson(data);
+		assert(restored.randomMinRow == 1 && restored.randomMaxRow == rows);
+		json_object_set_new(data, "randomMinRow", json_integer(rows + 10));
+		json_object_set_new(data, "randomMaxRow", json_integer(-5));
+		restored.dataFromJson(data);
+		assert(restored.randomMinRow == rows && restored.randomMaxRow == rows);
+		json_decref(data);
+	}
+
+	NoteSeq16 module;
+	module.setRows(128);
+	module.randomMinRow = 90;
+	module.randomMaxRow = 100;
+	module.setRows(16);
+	assert(module.randomMinRow == 16 && module.randomMaxRow == 16);
+	module.setRows(64);
+	assert(module.randomMinRow == 16 && module.randomMaxRow == 64);
+	module.randomMinRow = 3;
+	module.randomMaxRow = 5;
+	module.setRows(128);
+	assert(module.randomMinRow == 3 && module.randomMaxRow == 5);
+
+	module.params[NoteSeq16::RND_AMT_KNOB_PARAM].setValue(0.5f);
+	auto rng = random::local();
+	module.randomMinRow = 1;
+	module.randomMaxRow = 128;
+	module.randomizeCells();
+	std::vector<bool> full(module.cells, module.cells + 128 * COLS);
+	auto afterFull = random::local();
+	random::local() = rng;
+	module.randomMinRow = 3;
+	module.randomMaxRow = 5;
+	module.randomizeCells();
+	for (int y = 0; y < 128; y++)
+		for (int x = 0; x < COLS; x++)
+			assert(module.isCellOn(x, y) == (128 - y >= 3 && 128 - y <= 5 && full[y * COLS + x]));
+	auto afterLimited = random::local();
+	assert(afterLimited() == afterFull());
+
+	module.params[NoteSeq16::RND_AMT_KNOB_PARAM].setValue(1.f);
+	Module::ProcessArgs args{};
+	args.sampleRate = 44100;
+	args.sampleTime = 1.f / args.sampleRate;
+	module.clearCells();
+	module.process(args);
+	module.inputs[NoteSeq16::RND_TRIG_INPUT].setVoltage(10.f);
+	module.process(args);
+	assert(module.isCellOn(0, 123) && !module.isCellOn(0, 127));
+	module.inputs[NoteSeq16::RND_TRIG_INPUT].setVoltage(0.f);
+	module.process(args);
+	module.clearCells();
+	module.params[NoteSeq16::RND_TRIG_BTN_PARAM].setValue(1.f);
+	module.process(args);
+	assert(module.isCellOn(0, 125) && !module.isCellOn(0, 127));
+}
+
 int main() {
 	Context context;
 	context.engine = new engine::Engine;
@@ -202,5 +291,6 @@ int main() {
 	testExtendedTransforms();
 	testScrolling(64);
 	testScrolling(128);
+	testRandomizationRows();
 	std::puts("NoteSeq16 regression tests passed");
 }

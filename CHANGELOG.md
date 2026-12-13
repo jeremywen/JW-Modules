@@ -1,5 +1,9 @@
 # Change Log
 
+## v2.0.48
+
+  * NoteSeq16: added random limits in menu
+
 ## v2.0.47
 
   * NoteSeq16: added vertical scroll and range option in right click menu
