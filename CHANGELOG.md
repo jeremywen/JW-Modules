@@ -1,5 +1,9 @@
 # Change Log
 
+## v2.0.49
+
+  * NoteSeq16: simplified randomization limit sliders to hopefully fix windows issue
+
 ## v2.0.48
 
   * NoteSeq16: added random limits in menu

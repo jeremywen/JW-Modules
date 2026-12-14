@@ -36,7 +36,7 @@ output row up and they will work more like a midi sequencer. When 'Drum Mode' is
 
   * **Polyphony Channels** allows you to select the number of polyphony channels out
   * **Max length** selects 16, 32, 64, or 128 steps. Saved patches with a 256-step maximum remain supported.
-  * **Random minimum row / Random maximum row** sliders limit randomization to an inclusive range, numbered from the bottom (1 = lowest pitch). The grid is cleared first, including notes outside the range. Limits are saved in the patch and cannot cross.
+  * **Random minimum row / Random maximum row** sliders limit randomization to an inclusive range, numbered from the bottom (1 = lowest pitch). Each slider moves independently across the full grid height without moving or restricting the other. The grid is cleared first, including notes outside the range. If minimum exceeds maximum, no notes are generated. Both limits are saved in the patch.
     * Defaults cover the full grid, preserving old patches and seeded randomization. When height changes, an upper limit at the top follows the new height; other limits keep their row numbers where possible.
   * **Grid height** selects 16 (default), 32, 64, or 128 rows. Extra rows extend above the existing notes, preserving their pitches. Reducing height removes notes above the new range.
     * Old patches load with 16 rows and retain their rotate, flip, and wrapping shift behavior.

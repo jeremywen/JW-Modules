@@ -204,7 +204,7 @@ struct NoteSeq16 : Module,QuantizeUtils {
 		json_t *randomMinRowJ = json_object_get(rootJ, "randomMinRow");
 		json_t *randomMaxRowJ = json_object_get(rootJ, "randomMaxRow");
 		randomMinRow = randomMinRowJ ? clampijw(json_integer_value(randomMinRowJ), 1, rows) : 1;
-		randomMaxRow = randomMaxRowJ ? clampijw(json_integer_value(randomMaxRowJ), randomMinRow, rows) : rows;
+		randomMaxRow = randomMaxRowJ ? clampijw(json_integer_value(randomMaxRowJ), 1, rows) : rows;
 
 		json_t *channelsJ = json_object_get(rootJ, "channels");
 		if (channelsJ){
@@ -509,7 +509,7 @@ struct NoteSeq16 : Module,QuantizeUtils {
 			}
 		}
 		randomMaxRow = randomMaxRow == rows ? value : std::min(randomMaxRow, value);
-		randomMinRow = std::min(randomMinRow, randomMaxRow);
+		randomMinRow = std::min(randomMinRow, value);
 		rows = value;
 		swapCells();
 	}
@@ -1224,22 +1224,26 @@ struct NoteSeq16GateModeItem : MenuItem {
 struct NS16RandomRowQuantity : Quantity {
 	NoteSeq16 *module;
 	bool minimum;
+	float value;
 
-	NS16RandomRowQuantity(NoteSeq16 *module, bool minimum) : module(module), minimum(minimum) {}
+	NS16RandomRowQuantity(NoteSeq16 *module, bool minimum)
+		: module(module), minimum(minimum), value(minimum ? module->randomMinRow : module->randomMaxRow) {}
 
 	void setValue(float value) override {
-		int row = (int)std::round(clampfjw(value, getMinValue(), getMaxValue()));
+		// Keep fractional drag movement; only the module's row index is rounded.
+		this->value = clampfjw(value, getMinValue(), getMaxValue());
+		int row = (int)std::round(this->value);
 		if (minimum)
 			module->randomMinRow = row;
 		else
 			module->randomMaxRow = row;
 	}
-	float getValue() override { return minimum ? module->randomMinRow : module->randomMaxRow; }
-	float getMinValue() override { return minimum ? 1 : module->randomMinRow; }
-	float getMaxValue() override { return minimum ? module->randomMaxRow : module->rows; }
+	float getValue() override { return value; }
+	float getMinValue() override { return 1; }
+	float getMaxValue() override { return module->rows; }
 	float getDefaultValue() override { return minimum ? 1 : module->rows; }
 	int getDisplayPrecision() override { return 0; }
-	std::string getDisplayValueString() override { return string::f("%d", (int)getValue()); }
+	std::string getDisplayValueString() override { return string::f("%d", (int)std::round(getValue())); }
 	std::string getLabel() override { return minimum ? "Random minimum row" : "Random maximum row"; }
 };
 

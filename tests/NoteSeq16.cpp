@@ -211,18 +211,18 @@ static void testRandomizationRows() {
 				assert(module.isCellOn(x, y) == (rows - y >= 3 && rows - y <= 5));
 
 		minimum.setValue(1000.f);
-		assert(module.randomMinRow == 5);
+		assert(module.randomMinRow == rows && module.randomMaxRow == 5);
 		maximum.setValue(-10.f);
-		assert(module.randomMaxRow == 5);
+		assert(module.randomMinRow == rows && module.randomMaxRow == 1);
 		module.randomizeCells();
 		for (int y = 0; y < rows; y++)
 			for (int x = 0; x < COLS; x++)
-				assert(module.isCellOn(x, y) == (rows - y == 5));
+				assert(!module.isCellOn(x, y));
 
 		json_t *data = module.dataToJson();
 		NoteSeq16 restored;
 		restored.dataFromJson(data);
-		assert(restored.randomMinRow == 5 && restored.randomMaxRow == 5);
+		assert(restored.randomMinRow == rows && restored.randomMaxRow == 1);
 		json_object_del(data, "randomMinRow");
 		json_object_del(data, "randomMaxRow");
 		restored.dataFromJson(data);
@@ -230,8 +230,25 @@ static void testRandomizationRows() {
 		json_object_set_new(data, "randomMinRow", json_integer(rows + 10));
 		json_object_set_new(data, "randomMaxRow", json_integer(-5));
 		restored.dataFromJson(data);
-		assert(restored.randomMinRow == rows && restored.randomMaxRow == rows);
+		assert(restored.randomMinRow == rows && restored.randomMaxRow == 1);
 		json_decref(data);
+
+		for (bool isMinimum : {true, false}) {
+			NS16RandomRowQuantity quantity(&module, isMinimum);
+			quantity.setValue(1.f);
+			int opposite = isMinimum ? module.randomMaxRow : module.randomMinRow;
+			for (int i = 0; i < 1000; i++)
+				quantity.moveScaledValue(0.001f);
+			assert((isMinimum ? module.randomMinRow : module.randomMaxRow) == rows);
+			assert(quantity.getDisplayValueString() == std::to_string(rows));
+			for (int i = 0; i < 1000; i++)
+				quantity.moveScaledValue(-0.001f);
+			assert((isMinimum ? module.randomMinRow : module.randomMaxRow) == 1);
+			assert((isMinimum ? module.randomMaxRow : module.randomMinRow) == opposite);
+			quantity.setValue(5.f);
+			quantity.moveScaledValue(0.6f / (rows - 1));
+			assert(quantity.getDisplayValueString() == "6");
+		}
 	}
 
 	NoteSeq16 module;
@@ -246,6 +263,11 @@ static void testRandomizationRows() {
 	module.randomMaxRow = 5;
 	module.setRows(128);
 	assert(module.randomMinRow == 3 && module.randomMaxRow == 5);
+	module.randomMinRow = 90;
+	module.randomMaxRow = 5;
+	module.setRows(64);
+	assert(module.randomMinRow == 64 && module.randomMaxRow == 5);
+	module.setRows(128);
 
 	module.params[NoteSeq16::RND_AMT_KNOB_PARAM].setValue(0.5f);
 	auto rng = random::local();
